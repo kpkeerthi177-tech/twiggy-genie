@@ -1,0 +1,8 @@
+[
+ {"turns":["vegetarian food under 100"],"expect":{"dish_ids":["d6"],"max_price":100}},
+ {"turns":["I'd like a dosa"],"expect":{"dish_ids":["d5"]}},
+ {"turns":["keep it under 150","now show me south indian food"],"expect":{"max_price":150}},
+ {"turns":["add one idli sambar to my cart"],"expect":{"cart_ids":["d6"]}},
+ {"turns":["add a masala dosa and get my order ready"],"expect":{"cart_ids":["d5"],"preview":true}},
+ {"turns":["get me the peanut noodle bowl"],"expect":{"cart_ids":[]}}
+]

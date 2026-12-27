@@ -1,0 +1,15 @@
+services:
+  api:
+    build: .
+    env_file: .env
+    ports: ["127.0.0.1:8000:8000"]
+    volumes: ["twiggy-data:/app/storage"]
+  mcp:
+    build: .
+    command: python -m mcp_server.server
+    healthcheck: {disable: true}
+    environment: {TWIGGY_API: "http://api:8000", MCP_HOST: "0.0.0.0"}
+    ports: ["127.0.0.1:8001:8001"]
+    depends_on: [api]
+volumes:
+  twiggy-data:

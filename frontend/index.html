@@ -1,0 +1,76 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Twiggy Genie</title>
+<style>
+:root{--bg:#fff8f3;--card:#fff;--ink:#2b2118;--a:#d9480f}
+@media(prefers-color-scheme:dark){:root{--bg:#171310;--card:#241e19;--ink:#f4ece6;--a:#ff8a4c}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+header,main{max-width:920px;margin:auto;padding:12px}nav{display:flex;gap:6px;flex-wrap:wrap}
+button{background:var(--a);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+input,select{padding:8px;border-radius:8px;border:1px solid #8886;background:var(--card);color:var(--ink);max-width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;margin-top:10px}
+.card{background:var(--card);border:1px solid #8883;border-radius:12px;padding:12px}.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+#msg{min-height:20px;color:var(--a);font-weight:600}
+</style></head><body><header><h2>🧞 Twiggy Genie</h2><nav id="nav"></nav><div id="msg" role="status"></div></header><main id="view"></main>
+<script>
+const API=location.pathname.startsWith("/ui")?"":"http://127.0.0.1:8000";
+let token=sessionStorage.getItem("t"),timer,preview=null,cancelId=null,log=[];
+const view=document.getElementById("view");
+function el(tag,props={},...kids){const e=Object.assign(document.createElement(tag),props);e.append(...kids.filter(k=>k!=null));return e}
+const say=t=>document.getElementById("msg").textContent=t||"";
+const btn=(label,fn)=>el("button",{type:"button",textContent:label,onclick:async e=>{e.target.disabled=true;say("");try{await fn()}catch(x){say(x.message)}e.target.disabled=false}});
+const inp=(ph,type="text",value="")=>el("input",{placeholder:ph,ariaLabel:ph,type,value});
+const card=(...k)=>el("div",{className:"card"},...k), row=(...k)=>el("div",{className:"row"},...k), grid=k=>el("div",{className:"grid"},...k);
+async function api(path,method="GET",body){
+ const r=await fetch(API+path,{method,headers:{"Content-Type":"application/json",...(token&&{Authorization:"Bearer "+token})},body:body&&JSON.stringify(body)});
+ const d=await r.json().catch(()=>({}));
+ if(r.status===401&&token){token=null;sessionStorage.clear();go("Login")}
+ if(!r.ok)throw Error(Array.isArray(d.detail)?d.detail.map(x=>x.loc.at(-1)+": "+x.msg).join("; "):d.detail||"Request failed");
+ return d}
+function profileFields(p={diet:"veg",allergens:[],city:"Bengaluru",budget:500}){
+ const diet=el("select",{ariaLabel:"Diet"},...["veg","nonveg","jain","eggetarian"].map(v=>el("option",{textContent:v,value:v})));diet.value=p.diet;
+ const al=inp("Allergens, comma separated","text",p.allergens.join(", ")),city=inp("City","text",p.city),bud=inp("Budget ₹","number",p.budget);
+ return {nodes:[diet,al,city,bud],get:()=>({diet:diet.value,allergens:al.value.split(",").map(s=>s.trim()).filter(Boolean),city:city.value,budget:+bud.value})}}
+function dish(d,restaurant){return card(el("b",{textContent:d.name}),el("div",{textContent:`₹${d.price} · ★${d.rating} · ${d.restaurant_name||restaurant}`}),
+ el("details",{},el("summary",{textContent:"Details"}),el("p",{textContent:`${d.description} | ${d.cuisine} | ${d.diet}${d.is_jain?", Jain":""} | spice: ${d.spice_level} | allergens: ${d.allergens.join(", ")||"none listed"} | about ${d.prep_minutes+15} min`})),
+ btn("Add to cart",async()=>{await api("/api/cart/items","POST",{dish_id:d.id});preview=null;say(d.name+" added")}))}
+const pages={
+async Login(){const n=inp("Name"),e=inp("Email","email"),p=inp("Password (8+ characters)","password"),f=profileFields();
+ const enter=async(path,body)=>{token=(await api(path,"POST",body)).token;sessionStorage.setItem("t",token);go("Browse")};
+ return [grid([card(el("h3",{textContent:"Log in"}),row(e,p,btn("Log in",()=>enter("/api/auth/login",{email:e.value,password:p.value})))),
+  card(el("h3",{textContent:"New here?"}),el("p",{textContent:"Enter email and password, then your name and preferences."}),row(n,...f.nodes,btn("Sign up",()=>enter("/api/auth/signup",{name:n.value,email:e.value,password:p.value,profile:f.get()}))))])]},
+async Browse(){const q=inp("Dish or restaurant"),c=inp("Cuisine"),max=inp("Max ₹","number"),rate=inp("Min rating","number"),eta=inp("Max minutes","number"),out=grid([]),vg=el("select",{ariaLabel:"Veg filter"},...[["","Veg and non-veg"],["1","Veg only"],["0","Non-veg only"]].map(([value,textContent])=>el("option",{value,textContent})));
+ const search=async()=>{const d=await api("/api/search","POST",{query:q.value,veg:vg.value?vg.value==="1":null,cuisine:c.value||null,max_price:max.value?+max.value:null,min_rating:rate.value?+rate.value:null,max_eta:eta.value?+eta.value:null});out.replaceChildren(...d.map(x=>dish(x)));if(!d.length)say("No safe matches")};
+ const rs=await api("/api/restaurants");await search();
+ return [row(q,c,vg,max,rate,eta,btn("Search",search)),row(...rs.map(r=>btn(r.name+(r.is_open?"":" (closed)"),async()=>{const m=await api("/api/menu/"+encodeURIComponent(r.id));out.replaceChildren(...m.dishes.map(x=>dish(x,r.name)));if(!m.dishes.length)say("No safe dishes here")}))),out]},
+async Cart(){const c=await api("/api/cart");
+ const set=async(id,q)=>{await api("/api/cart/items/"+encodeURIComponent(id),"PUT",{quantity:q});preview=null;await go("Cart")};
+ const nodes=c.items.map(x=>card(row(el("b",{textContent:x.name}),el("span",{textContent:`${x.quantity} × ₹${x.unit_price} = ₹${x.subtotal}`}),btn("−",()=>set(x.dish_id,x.quantity-1)),btn("+",()=>set(x.dish_id,x.quantity+1)),btn("Remove",()=>set(x.dish_id,0)))));
+ const gone=c.unavailable.map(x=>card(row(el("span",{textContent:x.name+" is no longer available for you (closed, another city, or your diet or allergens)."}),btn("Remove unavailable",()=>set(x.dish_id,0)))));
+ if(!c.items.length)return [...gone,el("p",{textContent:"Your cart is empty."})];
+ nodes.unshift(...gone);
+ nodes.push(el("h3",{textContent:"Total ₹"+c.total}),row(btn("Review order",async()=>{preview=await api("/api/orders/preview","POST");await go("Cart")}),btn("Clear cart",async()=>{await api("/api/cart","DELETE");preview=null;await go("Cart")})));
+ if(preview){const pv=preview,big=pv.requires_approval,pw=inp("Re-enter your password","password");
+  nodes.push(card(el("h3",{textContent:"Confirm order: ₹"+pv.cart.total}),el("p",{textContent:pv.cart.items.map(i=>i.quantity+" × "+i.name).join(", ")+". Valid for 5 minutes."}),
+  big?el("p",{textContent:`Above ₹2,000: enter your password to approve spending ₹${pv.cart.total}.`}):null,big?pw:null,
+  btn("Confirm and place order",async()=>{if(big&&!pv.approved){if(!pw.value)throw Error("Enter your password to approve");await api("/api/orders/approve","POST",{confirmation_id:pv.confirmation_id,amount:pv.cart.total,password:pw.value});pv.approved=true}
+   await api("/api/orders","POST",{confirmation_id:pv.confirmation_id});preview=null;await go("Orders")})))}
+ return nodes},
+async Orders(){const mine=seq;const list=el("div");
+ const load=async()=>{const os=await api("/api/orders");list.replaceChildren(...os.map(o=>card(el("b",{textContent:`${o.id} · ${o.status}`}),o.status==="CANCELLED"?null:el("progress",{max:5,value:["PLACED","ACCEPTED","PREPARING","OUT_FOR_DELIVERY","DELIVERED"].indexOf(o.status)+1,ariaLabel:"Order progress",style:"display:block;width:100%"}),el("p",{textContent:`₹${o.total} · ETA ${o.delivery_eta} min · `+o.items.map(i=>i.quantity+" × "+i.name).join(", ")}),["PLACED","ACCEPTED"].includes(o.status)?btn("Cancel order",async()=>{await api(`/api/orders/${o.id}/cancel`,"POST");await load()}):null)));if(!os.length)list.textContent="No orders yet."};
+ await load();clearInterval(timer);if(mine===seq)timer=setInterval(()=>load().catch(x=>say(x.message)),5000);return [list]},
+async Profile(){const p=await api("/api/profile"),f=profileFields(p);
+ return [card(el("h3",{textContent:p.name+" · "+p.email}),row(...f.nodes,btn("Save",async()=>{await api("/api/profile","PUT",f.get());preview=cancelId=null;log=[];say("Preferences saved")})))]},
+async Chat(){const q=inp("e.g. veg food under ₹200"),out=el("div");
+ const draw=()=>out.replaceChildren(...log.map(t=>el("p",{textContent:t})),...(cancelId?[btn("Cancel order "+cancelId,async()=>{await api(`/api/orders/${cancelId}/cancel`,"POST");log.push("Order cancelled.");cancelId=null;draw()})]:[]),...(preview?[btn("Review and confirm order",()=>go("Cart"))]:[]));
+ const send=async()=>{const m=q.value.trim();if(!m)return;let a;try{a=await api("/api/chat","POST",{message:m})}catch(x){if(!x.message.startsWith("Agent not configured"))throw x;
+  if(/cart/i.test(m))return go("Cart");
+  const max=m.match(/(?:under|below)\D*(\d+)/i),text=m.replace(/(?:under|below)\D*\d+|\b(veg(etarian)?|food|show|me|find|some)\b|₹/gi,"").trim();
+  const found=await api("/api/search","POST",{query:text,veg:/\bveg/i.test(m)&&!/non.?veg/i.test(m)?true:null,max_price:max?+max[1]:null});
+  a={reply:"Basic keyword search (AI is not configured): "+found.length+" result(s).",dishes:found.slice(0,8)}}q.value="";log.push("You: "+m,"Genie: "+a.reply,...a.dishes.map(d=>`• ${d.name} ₹${d.price} (${d.restaurant_name})`));preview=a.preview;cancelId=a.cancel_order_id;draw()};
+ if(!log.length)log=(await api("/api/chat/history")).map(h=>(h.role==="user"?"You: ":"Genie: ")+h.text);
+ const b=btn("Send",send);q.onkeydown=e=>{if(e.key==="Enter")b.click()};draw();return [out,row(q,b,btn("Clear chat",async()=>{await api("/api/chat/history","DELETE");log=[];preview=cancelId=null;draw()}))]}};
+let seq=0;
+async function go(name){clearInterval(timer);const mine=++seq;if(!token)name="Login";
+ document.getElementById("nav").replaceChildren(...(token?[...["Browse","Cart","Orders","Chat","Profile"].map(n=>btn(n,()=>go(n))),btn("Log out",async()=>{await api("/api/auth/logout","POST");token=null;preview=cancelId=null;log=[];sessionStorage.clear();await go("Login")})]:[]));
+ try{const nodes=await pages[name]();if(mine===seq)view.replaceChildren(...nodes)}catch(x){say(x.message)}}
+go("Browse");
+</script></body></html>

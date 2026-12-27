@@ -1,0 +1,1 @@
+Place the official assignment dataset files in this folder. Supported names: restaurants.json + dishes.json, or restaurants.csv + dishes.csv. See root README.md.
